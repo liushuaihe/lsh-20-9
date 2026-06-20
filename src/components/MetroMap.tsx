@@ -79,7 +79,10 @@ export default function MetroMap() {
   }, [activeWos]);
 
   const woLineSegments = useMemo(() => {
-    const result: { x1: number; y1: number; x2: number; y2: number; color: string; opacity: number }[] = [];
+    const result: { x1: number; y1: number; x2: number; y2: number; color: string; opacity: number; isBlocked: boolean }[] = [];
+    const blockedEdgeKey = new Set(
+      impact.blockedEdges.map((e) => `${e.from}:${e.to}:${e.line}`),
+    );
     for (const wo of activeWos) {
       const color = getSeverityColor(wo.severity);
       const opacity = wo.severity === 'critical' ? 0.8 : wo.severity === 'high' ? 0.6 : wo.severity === 'medium' ? 0.45 : 0.3;
@@ -89,7 +92,10 @@ export default function MetroMap() {
           for (let i = 0; i < line.stations.length - 1; i++) {
             const s1 = getStationById(line.stations[i]);
             const s2 = getStationById(line.stations[i + 1]);
-            if (s1 && s2) result.push({ x1: s1.x, y1: s1.y, x2: s2.x, y2: s2.y, color, opacity });
+            if (s1 && s2) {
+              const isBlk = blockedEdgeKey.has(`${s1.id}:${s2.id}:${line.id}`) || blockedEdgeKey.has(`${s2.id}:${s1.id}:${line.id}`);
+              result.push({ x1: s1.x, y1: s1.y, x2: s2.x, y2: s2.y, color: isBlk ? '#ef4444' : color, opacity: isBlk ? 0.85 : opacity, isBlocked: isBlk });
+            }
           }
         }
       } else if (wo.scope === 'segment' && wo.lineId && wo.fromStationId && wo.toStationId) {
@@ -103,14 +109,17 @@ export default function MetroMap() {
             for (let i = minIdx; i < maxIdx; i++) {
               const s1 = getStationById(line.stations[i]);
               const s2 = getStationById(line.stations[i + 1]);
-              if (s1 && s2) result.push({ x1: s1.x, y1: s1.y, x2: s2.x, y2: s2.y, color, opacity });
+              if (s1 && s2) {
+                const isBlk = blockedEdgeKey.has(`${s1.id}:${s2.id}:${line.id}`) || blockedEdgeKey.has(`${s2.id}:${s1.id}:${line.id}`);
+                result.push({ x1: s1.x, y1: s1.y, x2: s2.x, y2: s2.y, color: isBlk ? '#ef4444' : color, opacity: isBlk ? 0.85 : opacity, isBlocked: isBlk });
+              }
             }
           }
         }
       }
     }
     return result;
-  }, [activeWos]);
+  }, [activeWos, impact.blockedEdges]);
 
   const pathStationIds = useMemo(() => {
     if (!highlightedRoute) return new Set<string>();
@@ -464,9 +473,15 @@ export default function MetroMap() {
             {line.name}
           </div>
         ))}
-        <div className="mt-1.5 pt-1.5 border-t border-slate-200 flex items-center gap-2 text-xs text-slate-600">
-          <span className="inline-block w-3 h-3 rounded-full border-2 border-dashed border-orange-500 bg-orange-50" />
-          维修工单
+        <div className="mt-1.5 pt-1.5 border-t border-slate-200 space-y-1">
+          <div className="flex items-center gap-2 text-xs text-slate-600">
+            <span className="inline-block w-3 h-3 rounded-full border-2 border-dashed border-orange-500 bg-orange-50" />
+            维修降速
+          </div>
+          <div className="flex items-center gap-2 text-xs text-slate-600">
+            <span className="inline-block w-5 h-2 rounded bg-red-500 opacity-80" style={{ backgroundImage: 'repeating-linear-gradient(90deg,#ef4444,#ef4444 4px,transparent 4px,transparent 8px)' }} />
+            区间封锁
+          </div>
         </div>
       </div>
 
@@ -531,19 +546,33 @@ export default function MetroMap() {
         })}
 
         {woLineSegments.map((seg, i) => (
-          <line
-            key={`wo-seg-${i}`}
-            x1={seg.x1}
-            y1={seg.y1}
-            x2={seg.x2}
-            y2={seg.y2}
-            stroke={seg.color}
-            strokeWidth={10}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            opacity={seg.opacity}
-            strokeDasharray="8 6"
-          />
+          <g key={`wo-seg-${i}`}>
+            <line
+              x1={seg.x1}
+              y1={seg.y1}
+              x2={seg.x2}
+              y2={seg.y2}
+              stroke={seg.color}
+              strokeWidth={seg.isBlocked ? 13 : 10}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              opacity={seg.opacity}
+              strokeDasharray={seg.isBlocked ? '4 4' : '8 6'}
+            />
+            {seg.isBlocked && (
+              <line
+                x1={seg.x1}
+                y1={seg.y1}
+                x2={seg.x2}
+                y2={seg.y2}
+                stroke="#ffffff"
+                strokeWidth={1.5}
+                strokeLinecap="round"
+                opacity={0.8}
+                strokeDasharray="2 8"
+              />
+            )}
+          </g>
         ))}
 
         {pathSegments.map((seg, i) => (

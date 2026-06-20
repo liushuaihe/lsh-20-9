@@ -13,6 +13,29 @@ import type {
 import { findAllRoutes } from '@/lib/pathfinding';
 import { getStationById, getLineById, metroLines } from '@/data/metroNetwork';
 
+const STORAGE_KEY = 'metro-work-orders';
+
+function loadWorkOrdersFromStorage(): WorkOrder[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as WorkOrder[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveWorkOrdersToStorage(wos: WorkOrder[]) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(wos));
+  } catch {
+    // ignore
+  }
+}
+
 function generateId(): string {
   return 'WO' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 6).toUpperCase();
 }
@@ -81,11 +104,15 @@ export function evaluateWorkOrderImpact(workOrders: WorkOrder[]): WorkOrderImpac
           const minIdx = Math.min(fromIdx, toIdx);
           const maxIdx = Math.max(fromIdx, toIdx);
           if (wo.severity === 'critical' || wo.severity === 'high') {
+            for (let i = minIdx; i < maxIdx; i++) {
+              const a = line.stations[i];
+              const b = line.stations[i + 1];
+              blockedEdges.push({ from: a, to: b, line: line.id });
+              blockedEdges.push({ from: b, to: a, line: line.id });
+            }
             for (let i = minIdx; i <= maxIdx; i++) {
-              const sid = line.stations[i];
-              if (!blockedStations.includes(sid)) {
-                blockedStations.push(sid);
-              }
+              const key = `station:${line.stations[i]}`;
+              timeMultiplier[key] = Math.max(timeMultiplier[key] ?? 1, mult);
             }
           } else {
             for (let i = minIdx; i <= maxIdx; i++) {
@@ -152,13 +179,23 @@ interface MetroState {
   resetAll: () => void;
 }
 
+function recalcIfReady(get: () => MetroState, set: (partial: Partial<MetroState>) => void) {
+  const { startStationId, endStationId } = get();
+  if (startStationId && endStationId) {
+    const { calculateRoutes } = get();
+    queueMicrotask(() => calculateRoutes());
+  } else {
+    set({ routeResults: new Map(), highlightedRoute: null });
+  }
+}
+
 export const useMetroStore = create<MetroState>((set, get) => ({
   startStationId: null,
   endStationId: null,
   selectedStrategy: 'shortest-time',
   timePeriod: 'off-peak',
   blockedStations: [],
-  workOrders: [],
+  workOrders: loadWorkOrdersFromStorage(),
   routeResults: new Map(),
   highlightedRoute: null,
   isCalculating: false,
@@ -180,7 +217,8 @@ export const useMetroStore = create<MetroState>((set, get) => ({
   },
 
   setTimePeriod: (period) => {
-    set({ timePeriod: period, routeResults: new Map(), highlightedRoute: null });
+    set({ timePeriod: period });
+    recalcIfReady(get, set);
   },
 
   toggleBlockedStation: (id) => {
@@ -189,11 +227,13 @@ export const useMetroStore = create<MetroState>((set, get) => ({
     const newBlocked = exists
       ? blockedStations.filter((s) => s !== id)
       : [...blockedStations, id];
-    set({ blockedStations: newBlocked, routeResults: new Map(), highlightedRoute: null });
+    set({ blockedStations: newBlocked });
+    recalcIfReady(get, set);
   },
 
   clearBlockedStations: () => {
-    set({ blockedStations: [], routeResults: new Map(), highlightedRoute: null });
+    set({ blockedStations: [] });
+    recalcIfReady(get, set);
   },
 
   addWorkOrder: (data) => {
@@ -203,22 +243,26 @@ export const useMetroStore = create<MetroState>((set, get) => ({
       createdAt: new Date().toISOString(),
     };
     const { workOrders } = get();
-    set({ workOrders: [...workOrders, wo], routeResults: new Map(), highlightedRoute: null });
+    const next = [...workOrders, wo];
+    saveWorkOrdersToStorage(next);
+    set({ workOrders: next });
+    recalcIfReady(get, set);
   },
 
   updateWorkOrder: (id, data) => {
     const { workOrders } = get();
     const updated = workOrders.map((wo) => (wo.id === id ? { ...wo, ...data } : wo));
-    set({ workOrders: updated, routeResults: new Map(), highlightedRoute: null });
+    saveWorkOrdersToStorage(updated);
+    set({ workOrders: updated });
+    recalcIfReady(get, set);
   },
 
   removeWorkOrder: (id) => {
     const { workOrders } = get();
-    set({
-      workOrders: workOrders.filter((wo) => wo.id !== id),
-      routeResults: new Map(),
-      highlightedRoute: null,
-    });
+    const next = workOrders.filter((wo) => wo.id !== id);
+    saveWorkOrdersToStorage(next);
+    set({ workOrders: next });
+    recalcIfReady(get, set);
   },
 
   getActiveWorkOrders: () => {
@@ -277,6 +321,7 @@ export const useMetroStore = create<MetroState>((set, get) => ({
   },
 
   resetAll: () => {
+    saveWorkOrdersToStorage([]);
     set({
       startStationId: null,
       endStationId: null,
